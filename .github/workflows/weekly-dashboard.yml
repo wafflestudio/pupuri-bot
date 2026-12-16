@@ -4,6 +4,14 @@ on:
   schedule:
     - cron: "20 2 * * 1" # 월요일 한국시간 오전 11시 20분
   workflow_dispatch:
+    inputs:
+      target:
+        description: Discord 발송 채널
+        type: choice
+        options:
+          - team-infra
+          - weekly
+        default: team-infra
 
 jobs:
   cron:
@@ -16,11 +24,15 @@ jobs:
 
       # cron job을 실행합니다.
       - name: run script
+        env:
+          WEEKLY_PROVIDER: ${{ github.event_name == 'workflow_dispatch' && 'discord' || vars.PUPURI_WEEKLY_PROVIDER || 'slack' }}
+          DISCORD_WEEKLY_CHANNEL_ID: ${{ inputs.target == 'team-infra' && '1499456657527279646' || '1530903101966647447' }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SLACK_WEEKLY_CHANNEL_ID: C0AFK27FVRS
+          SLACK_AUTH_TOKEN: ${{ secrets.SLACK_AUTH_TOKEN }}
+          GHP_ACCESS_TOKEN: ${{ secrets.GHP_ACCESS_TOKEN }}
+          GITHUB_ORGANIZATION: wafflestudio
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
         run: |
-          bun install
-          SLACK_WEEKLY_CHANNEL_ID=C0AFK27FVRS \
-          SLACK_AUTH_TOKEN=${{ secrets.SLACK_AUTH_TOKEN }} \
-          GHP_ACCESS_TOKEN=${{ secrets.GHP_ACCESS_TOKEN }} \
-          GITHUB_ORGANIZATION=wafflestudio \
-          MONGODB_URI="${{ secrets.MONGODB_URI }}" \
-            bun send:weekly-dashboard
+          bun install --frozen-lockfile
+          bun send:weekly-dashboard

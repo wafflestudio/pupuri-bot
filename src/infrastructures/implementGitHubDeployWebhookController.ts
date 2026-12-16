@@ -17,6 +17,7 @@ type WorkflowRunBody = {
     head_branch: string;
     id: number;
     html_url: string;
+    conclusion: string | null;
   };
   repository: { name: string };
 };
@@ -46,6 +47,7 @@ export const implementGitHubDeployWebhookController = ({
         const workflowRunBody = body as unknown as WorkflowRunBody;
 
         const params = {
+          conclusion: workflowRunBody.workflow_run.conclusion,
           repository: workflowRunBody.repository.name,
           tag: workflowRunBody.workflow_run.head_branch,
           workflowId: workflowRunBody.workflow_run.id,

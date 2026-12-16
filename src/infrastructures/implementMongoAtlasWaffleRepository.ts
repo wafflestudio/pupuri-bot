@@ -1,44 +1,62 @@
 import type { MongoClient } from 'mongodb';
 import { z } from 'zod';
-import type { SlackID } from '../entities/Slack';
-import type { getHeywaffleDashboardUsecase } from '../usecases/HeywaffleDashboardUsecase';
-import type { getHeywaffleUsecase } from '../usecases/HeywaffleUsecase';
-import type { getWeeklyWaffleStudioDashboardUsecase } from '../usecases/WeeklyWaffleStudioDashboardUsecase';
+import type { Log } from '../entities/Waffle';
+import type { WaffleRepository } from '../ports/WaffleRepository';
 
 export const implementMongoAtlasWaffleRepository = ({
   mongoClient,
 }: {
   mongoClient: Pick<MongoClient, 'db'>;
-}): Parameters<typeof getHeywaffleUsecase>[0]['waffleRepository'] &
-  Parameters<typeof getWeeklyWaffleStudioDashboardUsecase>[0]['waffleRepository'] &
-  Parameters<typeof getHeywaffleDashboardUsecase>[0]['waffleRepository'] => {
+}): WaffleRepository => {
+  const getCollection = () => mongoClient.db('waffle').collection('logs');
+  let uniqueIndexReady: Promise<string> | undefined;
   return {
     insert: async (records) => {
-      await mongoClient.db('waffle').collection('logs').insertMany(records);
+      await getCollection().insertMany(records);
     },
-    listLogs: async ({ from, to }) => {
-      const logs = await mongoClient
-        .db('waffle')
-        .collection('logs')
-        .find({ date: { $gte: from, $lt: to } })
-        .toArray();
+    insertUnique: async (record) => {
+      const collection = getCollection();
+      uniqueIndexReady ??= collection.createIndex(
+        { sourceId: 1 },
+        { partialFilterExpression: { sourceId: { $exists: true } }, unique: true },
+      );
+      await uniqueIndexReady;
+      try {
+        await collection.insertOne(record);
+        return true;
+      } catch (error) {
+        if (error !== null && typeof error === 'object' && 'code' in error && error.code === 11000)
+          return false;
+        throw error;
+      }
+    },
+    listLogs: async (args) => {
+      const { from, to } = args;
+      const platform = 'platform' in args ? args.platform : undefined;
+      const filter = {
+        date: { $gte: from, $lt: to },
+        ...(platform === 'discord'
+          ? { platform: 'discord' }
+          : platform === 'slack'
+            ? { $or: [{ platform: 'slack' }, { platform: { $exists: false } }] }
+            : {}),
+      };
+      const logs = await getCollection().find(filter).toArray();
       const logSchema = z.object({
         count: z.number(),
         date: z.date(),
         from: z.string(),
         href: z.string().nullable(),
+        platform: z.enum(['discord', 'slack']).optional(),
+        sourceId: z.string().optional(),
         to: z.string(),
       });
       return {
-        logs: logs
-          .map((l) => logSchema.parse(l))
-          .map((log) => ({ ...log, from: log.from as SlackID, to: log.to as SlackID })),
+        logs: logs.map((log) => logSchema.parse(log) as Log),
       };
     },
     summarizeAllLogs: async () => {
-      const summary = await mongoClient
-        .db('waffle')
-        .collection('logs')
+      const summary = await getCollection()
         .aggregate<{
           vertexes: { user: string; given: number; taken: number }[];
           edges: { from: string; to: string; count: number }[];

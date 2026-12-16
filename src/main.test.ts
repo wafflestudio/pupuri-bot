@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import type { ChatGetPermalinkResponse, ChatPostMessageResponse } from '@slack/web-api';
 import { randomUUIDv7 } from 'bun';
 import { handle } from './main';
@@ -294,6 +295,68 @@ describe('github webhook endpoint', () => {
     expect(deps.slackClient.postMessage).toBeCalledTimes(0);
     expect(result.status).toBe(200);
     expect(result.body).toBe(null);
+  });
+
+  test('rejects an unsigned webhook when a secret is configured', async () => {
+    const result = await handle(
+      deps,
+      { ...env, githubWebhookSecret: 'test-secret' },
+      getRequest({ body: { action: 'requested' } }),
+    );
+    expect(result.status).toBe(403);
+  });
+
+  test('accepts a webhook with the correct signature', async () => {
+    const body = JSON.stringify({ action: 'ignored' });
+    const signature = createHmac('sha256', 'test-secret').update(body).digest('hex');
+    const result = await handle(
+      deps,
+      { ...env, githubWebhookSecret: 'test-secret' },
+      new Request(`${BASE_URL}/github/webhook-endpoint`, {
+        body,
+        headers: { 'x-hub-signature-256': `sha256=${signature}` },
+        method: 'POST',
+      }),
+    );
+    expect(result.status).toBe(200);
+  });
+
+  test('routes a workflow event to Discord without a release', async () => {
+    const sendMessage = mock(async (_: { channelId: string; text: string }) => ({ id: 'msg-1' }));
+    const body = JSON.stringify({
+      action: 'completed',
+      repository: { name: 'pupuri-bot' },
+      workflow_run: {
+        conclusion: 'success',
+        head_branch: 'main',
+        html_url: 'https://github.com/wafflestudio/pupuri-bot/actions/runs/123',
+        id: 123,
+        name: 'Deploy',
+      },
+    });
+    const signature = createHmac('sha256', 'test-secret').update(body).digest('hex');
+    const result = await handle(
+      { ...deps, discordSender: { sendMessage } },
+      {
+        ...env,
+        discordDeployChannelId: '1499456657527279646',
+        githubWebhookSecret: 'test-secret',
+        notificationProvider: 'discord',
+        slackEnabled: false,
+      },
+      new Request(`${BASE_URL}/github/webhook-endpoint`, {
+        body,
+        headers: { 'x-hub-signature-256': `sha256=${signature}` },
+        method: 'POST',
+      }),
+    );
+    expect(result.status).toBe(200);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]?.[0]).toMatchObject({
+      channelId: '1499456657527279646',
+    });
+    expect(sendMessage.mock.calls[0]?.[0].text).toContain('워크플로 ✅ 성공');
+    expect(deps.slackClient.postMessage).not.toHaveBeenCalled();
   });
 
   test('success case', async () => {

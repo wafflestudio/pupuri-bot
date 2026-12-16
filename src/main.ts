@@ -1,16 +1,19 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { SlackEvent, WebClient } from '@slack/web-api';
 import type { TruffleClient } from '@wafflestudio/truffle-bunjs';
 import type { MongoClient } from 'mongodb';
+import { getHeywaffleUsecase } from './infrastructures/handleSlackWaffleMessage';
 import { implementGitHubDeployWebhookController } from './infrastructures/implementGitHubDeployWebhookController';
 import { implementMemberWaffleDotComRepository } from './infrastructures/implementMemberWaffleDotComRepository';
 import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
 import { implementSlackPresenter } from './infrastructures/implementSlackPresenter';
+import type { ChannelMessageSender } from './ports/ChannelMessageSender';
 import { getDeployWatcherUsecase } from './usecases/DeployWatcherUsecase';
+import { getDiscordDeployUsecase } from './usecases/DiscordDeployUsecase';
 import {
   getHeywaffleDashboardUsecase,
   type HeywaffleDashboardUsecase,
 } from './usecases/HeywaffleDashboardUsecase';
-import { getHeywaffleUsecase } from './usecases/HeywaffleUsecase';
 import { getSlackWatcherUsecsae } from './usecases/SlackWatcherUsecase';
 
 export const handle = async (
@@ -21,12 +24,17 @@ export const handle = async (
       listUsers: () => Promise<{ github_id: string; slack_id: string; first_name: string }[]>;
     };
     truffleClient: TruffleClient;
+    discordSender?: ChannelMessageSender;
   },
   env: {
     slackBotToken: string;
     slackWatcherChannelId: string;
     deployWatcherChannelId: string;
     NODE_ENV: 'production' | 'development' | 'test' | undefined;
+    slackEnabled?: boolean;
+    notificationProvider?: 'slack' | 'discord';
+    discordDeployChannelId?: string;
+    githubWebhookSecret?: string;
   },
   request: Request,
 ): Promise<Response> => {
@@ -53,14 +61,42 @@ export const handle = async (
     memberRepository: implementMemberWaffleDotComRepository(dependencies),
     waffleRepository: implementMongoAtlasWaffleRepository(dependencies),
   });
-  const deployWebhookController = implementGitHubDeployWebhookController({
-    deploymentService: getDeployWatcherUsecase({
-      memberRepository: implementMemberWaffleDotComRepository(dependencies),
-      messengerPresenter: implementSlackPresenter({
-        channelId: env.deployWatcherChannelId,
-        slackClient: dependencies.slackClient,
-      }),
+  const slackDeployUsecase = getDeployWatcherUsecase({
+    memberRepository: implementMemberWaffleDotComRepository(dependencies),
+    messengerPresenter: implementSlackPresenter({
+      channelId: env.deployWatcherChannelId,
+      slackClient: dependencies.slackClient,
     }),
+  });
+  const discordDeployUsecase =
+    dependencies.discordSender && env.discordDeployChannelId
+      ? getDiscordDeployUsecase({
+          channelId: env.discordDeployChannelId,
+          sender: dependencies.discordSender,
+        })
+      : undefined;
+  const deployUsecase =
+    env.notificationProvider === 'discord'
+      ? {
+          handleActionComplete: async (
+            args: Parameters<typeof slackDeployUsecase.handleActionComplete>[0],
+          ) => {
+            if (!discordDeployUsecase)
+              throw new Error('Discord deployment sender is not configured');
+            await discordDeployUsecase.handleActionComplete(args);
+          },
+          handleActionStart: async (
+            args: Parameters<typeof slackDeployUsecase.handleActionStart>[0],
+          ) => {
+            if (!discordDeployUsecase)
+              throw new Error('Discord deployment sender is not configured');
+            await discordDeployUsecase.handleActionStart(args);
+          },
+          handleCreateRelease: async () => {},
+        }
+      : slackDeployUsecase;
+  const deployWebhookController = implementGitHubDeployWebhookController({
+    deploymentService: deployUsecase,
   });
 
   try {
@@ -77,7 +113,11 @@ export const handle = async (
       });
     }
 
-    if (request.method === 'POST' && url.pathname === '/slack/action-endpoint') {
+    if (
+      env.slackEnabled !== false &&
+      request.method === 'POST' &&
+      url.pathname === '/slack/action-endpoint'
+    ) {
       const body = (await request.json()) as {
         token: unknown;
         type: string;
@@ -103,7 +143,16 @@ export const handle = async (
     }
 
     if (request.method === 'POST' && url.pathname === '/github/webhook-endpoint') {
-      await deployWebhookController.handle(await request.json());
+      const payload = await request.text();
+      if (env.githubWebhookSecret) {
+        const actual = Buffer.from(request.headers.get('x-hub-signature-256') ?? '');
+        const expected = Buffer.from(
+          `sha256=${createHmac('sha256', env.githubWebhookSecret).update(payload).digest('hex')}`,
+        );
+        if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+          return new Response(null, { status: 403 });
+      }
+      await deployWebhookController.handle(JSON.parse(payload));
       return new Response(null, { status: 200 });
     }
 
