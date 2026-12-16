@@ -2,7 +2,7 @@ import { getRemainingDailyWaffles } from '../entities/Waffle';
 import type { WaffleRepository } from '../ports/WaffleRepository';
 import { getTodayStartAsKST } from '../utils/getTodayStartAsKST';
 
-export type GiveWaffleResult =
+type GiveWaffleResult =
   | { status: 'given'; remaining: number }
   | { status: 'duplicate' | 'self' | 'invalid' | 'limit'; remaining: number };
 
