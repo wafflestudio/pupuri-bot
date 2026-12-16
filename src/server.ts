@@ -2,7 +2,11 @@ import { WebClient } from '@slack/web-api';
 import { getTruffleClient } from '@wafflestudio/truffle-bunjs';
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import { z } from 'zod';
+import { implementDiscordMessageSender } from './infrastructures/implementDiscordMessageSender';
+import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
+import { startDiscordBot } from './infrastructures/startDiscordBot';
 import { handle } from './main';
+import { getGiveWaffleUsecase } from './usecases/GiveWaffleUsecase';
 
 const PORT = 3000;
 
@@ -12,23 +16,38 @@ const slackBotToken = process.env.SLACK_BOT_TOKEN;
 const slackWatcherChannelId = process.env.SLACK_WATCHER_CHANNEL_ID;
 const deployWatcherChannelId = process.env.DEPLOY_WATCHER_CHANNEL_ID;
 const mongoDBUri = process.env.MONGODB_URI;
+const slackEnabled = process.env.SLACK_ENABLED !== 'false';
+const discordEnabled = process.env.DISCORD_ENABLED === 'true';
+const discordBotToken = process.env.DISCORD_BOT_TOKEN;
+const discordApplicationId = process.env.DISCORD_APPLICATION_ID;
+const discordGuildId = process.env.DISCORD_GUILD_ID;
+const discordDeployChannelId = process.env.DISCORD_DEPLOY_CHANNEL_ID;
+const githubWebhookSecret = process.env.GITHUB_WEBHOOK_SECRET;
 const NODE_ENV = z.enum(['production', 'development', 'test']).parse(process.env.NODE_ENV);
 
 if (truffleApiKey === undefined) throw new Error('Missing Truffle API Key');
-if (slackAuthToken === undefined) throw new Error('Missing Slack Auth Token');
-if (slackBotToken === undefined) throw new Error('Missing Slack Bot Token');
-if (slackWatcherChannelId === undefined) throw new Error('Missing Slack Watcher Channel ID');
-if (deployWatcherChannelId === undefined) throw new Error('Missing Deploy Watcher Channel ID');
+if (slackEnabled && !slackAuthToken) throw new Error('Missing Slack Auth Token');
+if (slackEnabled && !slackBotToken) throw new Error('Missing Slack Bot Token');
+if (slackEnabled && !slackWatcherChannelId) throw new Error('Missing Slack Watcher Channel ID');
+if (slackEnabled && !deployWatcherChannelId) throw new Error('Missing Deploy Watcher Channel ID');
 if (mongoDBUri === undefined) throw new Error('Missing MongoDB URI');
+if (
+  discordEnabled &&
+  (!discordBotToken || !discordApplicationId || !discordGuildId || !discordDeployChannelId)
+)
+  throw new Error('Missing Discord bot configuration');
+if (discordEnabled && !githubWebhookSecret) throw new Error('Missing GitHub webhook secret');
 
 const mongoClient = new MongoClient(mongoDBUri, { serverApi: ServerApiVersion.v1 });
-const slackClient = new WebClient(slackAuthToken).chat;
+const slackClient = new WebClient(slackAuthToken ?? '').chat;
 const truffleClient = getTruffleClient({
   apiKey: truffleApiKey,
   app: { name: 'pupuri-bot', phase: 'prod' },
   enabled: NODE_ENV === 'production',
 });
 const dependencies = {
+  discordSender:
+    discordEnabled && discordBotToken ? implementDiscordMessageSender(discordBotToken) : undefined,
   mongoClient,
   slackClient,
   truffleClient,
@@ -41,7 +60,17 @@ const dependencies = {
   },
 };
 
-mongoClient.connect();
+await mongoClient.connect();
+
+if (discordEnabled && discordBotToken && discordApplicationId && discordGuildId) {
+  const waffleRepository = implementMongoAtlasWaffleRepository({ mongoClient });
+  await startDiscordBot({
+    applicationId: discordApplicationId,
+    give: getGiveWaffleUsecase({ waffleRepository }).give,
+    guildId: discordGuildId,
+    token: discordBotToken,
+  });
+}
 
 process.on('exit', () => {
   mongoClient.close();
@@ -51,7 +80,16 @@ Bun.serve({
   fetch(req) {
     return handle(
       dependencies,
-      { deployWatcherChannelId, NODE_ENV, slackBotToken, slackWatcherChannelId },
+      {
+        deployWatcherChannelId: deployWatcherChannelId ?? '',
+        discordDeployChannelId,
+        githubWebhookSecret,
+        NODE_ENV,
+        notificationProvider: discordEnabled ? 'discord' : 'slack',
+        slackBotToken: slackBotToken ?? '',
+        slackEnabled,
+        slackWatcherChannelId: slackWatcherChannelId ?? '',
+      },
       req,
     );
   },
