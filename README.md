@@ -71,21 +71,25 @@ bun send:weekly-dashboard
 
 Discord 애플리케이션 `1582792660815450335`를 서버 `1496684926437691392`에 설치합니다. 서버 실행 시 `DISCORD_ENABLED=true`, `SLACK_ENABLED=false`, `DISCORD_APPLICATION_ID`, `DISCORD_GUILD_ID`, `DISCORD_DEPLOY_CHANNEL_ID`를 설정합니다. 🧇는 일반 유니코드 이모지라 별도 ID가 필요하지 않습니다.
 
-OCI Vault의 `wafflestudio-vault`에 아래 JSON 시크릿 두 개를 등록합니다. External Secrets가 `pupuri-prod`에 같은 이름의 Kubernetes Secret으로 동기화합니다.
+OCI 콘솔의 춘천 리전 `wafflestudio-vault`에 `pupuri-bot` 이름으로 JSON 시크릿을 등록합니다. [시크릿 생성](https://docs.oracle.com/en-us/iaas/Content/secret-management/Tasks/create-secret.htm)에서 해당 Vault의 암호화 키를 선택하고, Manual 및 Plain Text 입력으로 아래 JSON을 저장합니다. External Secrets가 `pupuri-prod`에 같은 이름의 Kubernetes Secret으로 동기화합니다.
 
-| Vault 시크릿 | JSON 키 | 용도 |
-| --- | --- | --- |
-| `pupuri-runtime` | `DISCORD_BOT_TOKEN` | 봇과 주간 통계 발송 |
-| `pupuri-runtime` | `GITHUB_WEBHOOK_SECRET` | GitHub 배포 이벤트 서명 검증 |
-| `pupuri-runtime` | `GHP_ACCESS_TOKEN` | 주간 통계용 저장소 및 PR 조회 |
-| `pupuri-mongodb` | `MONGODB_ROOT_PASSWORD` | MongoDB 초기 관리자 계정 |
-| `pupuri-mongodb` | `MONGODB_PASSWORD` | `waffle` DB에 `readWrite` 권한을 가진 `pupuri` 계정 |
+```json
+{
+  "DISCORD_BOT_TOKEN": "<Discord 봇 토큰>",
+  "GITHUB_WEBHOOK_SECRET": "<GitHub 조직 웹훅 서명 키>",
+  "GHP_ACCESS_TOKEN": "<주간 통계용 GitHub 토큰>",
+  "MONGODB_ROOT_PASSWORD": "<새 관리자 비밀번호>",
+  "MONGODB_PASSWORD": "<새 앱 비밀번호>"
+}
+```
 
-DB 비밀번호는 각각 새로 생성합니다. 서버와 CronJob은 `mongodb://pupuri-mongodb:27017/waffle` 및 별도로 주입된 DB 계정으로 접속합니다. 기존 Atlas URI와 Truffle 키, Actions의 주간 통계 시크릿과 변수는 전환 후 사용하지 않습니다. MongoDB 초기화 스크립트는 빈 PVC에서 한 번 실행됩니다. DB 비밀번호를 변경할 때는 MongoDB 사용자와 Vault 값을 함께 갱신하고 서버를 재시작합니다.
+DB 비밀번호는 `openssl rand -hex 32`를 두 번 실행해 서로 다른 값을 사용합니다. 빈 PVC로 MongoDB가 처음 시작될 때 이미지가 `admin` 인증 DB에 관리자 `admin`을 생성하고, 초기화 스크립트가 `waffle`에 `readWrite` 권한을 가진 `pupuri` 사용자를 생성합니다. `waffle.logs` 컬렉션은 첫 와플 지급 때 인덱스와 함께 생성됩니다. 서버와 CronJob은 `mongodb://pupuri-mongodb:27017/waffle`에 앱 계정으로 접속합니다. 관리자 비밀번호는 MongoDB Pod에만 주입됩니다.
 
-1. 두 Vault 시크릿을 준비합니다. [조직 GitHub 웹훅](https://github.com/organizations/wafflestudio/settings/hooks/458839006)의 Secret에도 같은 `GITHUB_WEBHOOK_SECRET` 값을 등록하고 `Workflow runs` 구독을 확인합니다.
+MongoDB 초기화는 빈 PVC에서 한 번 실행됩니다. 이후 비밀번호를 바꿀 때는 MongoDB에서 해당 사용자의 비밀번호를 변경하고 Vault 값도 갱신합니다. 앱 비밀번호 변경 후에는 새 Secret이 동기화된 다음 서버를 재시작합니다. 기존 Atlas URI와 Truffle 키, Actions의 주간 통계 시크릿과 변수는 전환 후 사용하지 않습니다.
+
+1. Vault 시크릿을 준비합니다. [조직 GitHub 웹훅](https://github.com/organizations/wafflestudio/settings/hooks/458839006)의 Secret에도 같은 `GITHUB_WEBHOOK_SECRET` 값을 등록하고 `Workflow runs` 구독을 확인합니다.
 2. Pupuri 코드 PR을 먼저 머지합니다. 배포 워크플로가 서버와 주간 통계를 모두 포함한 새 이미지 태그를 GitOps에 반영했는지 확인한 뒤, 인프라 PR을 머지합니다.
-3. Argo CD에서 ExternalSecret 두 개, MongoDB StatefulSet과 PVC가 준비됐는지 확인합니다. Deployment는 `replicas: 0`, CronJob은 `suspend: true`로 시작합니다.
+3. Argo CD에서 ExternalSecret, MongoDB StatefulSet과 PVC가 준비됐는지 확인합니다. Deployment는 `replicas: 0`, CronJob은 `suspend: true`로 시작합니다.
 4. 수동 Job을 `team-infra` (`1499456657527279646`)로 실행해 주간 통계를 테스트합니다. Deployment를 1개로 올려 같은 채널에서 배포 알림을 확인하고 `/waffle` 명령과 🧇 반응을 시험합니다.
 5. 검증 후 배포 알림 채널을 `deploy-watcher` (`1523572242473287820`)로 바꾸고 CronJob의 `suspend`를 해제해 `#잡담방` (`1530903101966647447`) 정기 발송을 시작합니다.
 
