@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { createHmac } from 'node:crypto';
 import type { ChatGetPermalinkResponse, ChatPostMessageResponse } from '@slack/web-api';
 import { randomUUIDv7 } from 'bun';
@@ -39,7 +48,6 @@ const mockMongoDbCollection = mock(() => {
 const mockMongoDb = mock(() => {
   return { collection: mockMongoDbCollection };
 });
-const mockTruffleCapture = mock(() => Promise.resolve());
 const mockWadotListUsers = mock(() => {
   return Promise.resolve([
     { github_id: 'qwer', slack_id: 'QWER' },
@@ -53,7 +61,6 @@ const flush = () => new Promise((r) => setTimeout(() => r(null), 100));
 const deps = {
   mongoClient: { db: mockMongoDb as unknown as Deps['mongoClient']['db'] },
   slackClient: { getPermalink: mockSlackGetPermalink, postMessage: mockSlackPostMessage },
-  truffleClient: { capture: mockTruffleCapture },
   wadotClient: { listUsers: mockWadotListUsers },
 } as unknown as Deps;
 
@@ -423,14 +430,25 @@ describe('github webhook endpoint', () => {
 });
 
 describe('status 500 on error', () => {
-  test('should work', async () => {
-    const response = await handle(deps, env, null as unknown as Request);
-    expect(response.status).toBe(500);
-    expect(deps.truffleClient.capture).toBeCalledTimes(1);
-
-    const param = mockTruffleCapture.mock.calls.at(0)?.at(0) as unknown as Error;
-
-    expect(param).toBeInstanceOf(Error);
-    expect(param?.message).toBe("null is not an object (evaluating 'request.url')");
+  test('reports a single line with an explicit error level', async () => {
+    const stderr = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await handle(
+        deps,
+        { ...env, NODE_ENV: 'production' },
+        null as unknown as Request,
+      );
+      expect(response.status).toBe(500);
+      expect(stderr).toHaveBeenCalledTimes(1);
+      const line = stderr.mock.calls[0]?.[0] as string;
+      expect(line).not.toContain('\n');
+      expect(JSON.parse(line)).toMatchObject({
+        error: expect.stringContaining('request.url'),
+        level: 'error',
+        message: 'Pupuri request failed',
+      });
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });

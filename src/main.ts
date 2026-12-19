@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { SlackEvent, WebClient } from '@slack/web-api';
-import type { TruffleClient } from '@wafflestudio/truffle-bunjs';
 import type { MongoClient } from 'mongodb';
 import { getHeywaffleUsecase } from './infrastructures/handleSlackWaffleMessage';
 import { implementGitHubDeployWebhookController } from './infrastructures/implementGitHubDeployWebhookController';
@@ -15,6 +14,7 @@ import {
   type HeywaffleDashboardUsecase,
 } from './usecases/HeywaffleDashboardUsecase';
 import { getSlackWatcherUsecsae } from './usecases/SlackWatcherUsecase';
+import { logError } from './utils/logError';
 
 export const handle = async (
   dependencies: {
@@ -23,7 +23,6 @@ export const handle = async (
     wadotClient: {
       listUsers: () => Promise<{ github_id: string; slack_id: string; first_name: string }[]>;
     };
-    truffleClient: TruffleClient;
     discordSender?: ChannelMessageSender;
   },
   env: {
@@ -158,14 +157,10 @@ export const handle = async (
 
     return new Response(null, { status: 404 });
   } catch (error) {
-    if (env.NODE_ENV !== 'test') console.error(error);
-
     if (error instanceof Error && error.message === '400')
       return new Response(null, { status: 400 });
 
-    dependencies.truffleClient.capture(
-      error instanceof Error ? error : new Error(`unknown error: ${JSON.stringify(error)}`),
-    );
+    if (env.NODE_ENV !== 'test') logError('Pupuri request failed', error);
 
     return new Response(null, { status: 500 });
   }

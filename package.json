@@ -2,7 +2,6 @@
   "author": "woohm402 <woohm404@gmail.com>",
   "dependencies": {
     "@slack/web-api": "7.13.0",
-    "@wafflestudio/truffle-bunjs": "0.2.3",
     "discord.js": "14.28.1",
     "mongodb": "7.0.0",
     "octokit": "5.0.5",
@@ -22,7 +21,7 @@
   "private": false,
   "repository": "https://github.com/wafflestudio/pupuri-bot",
   "scripts": {
-    "build:server": "NODE_ENV=production bun build src/server.ts --outdir dist --minify --target bun",
+    "build": "bun build src/server.ts src/weekly-dashboard.ts --outdir dist --minify --target bun",
     "check": "biome check .",
     "deploy:server": "./scripts/deploy.sh",
     "dev:server": "NODE_ENV=development bun --watch src/server.ts",

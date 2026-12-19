@@ -22,14 +22,13 @@
 
 ### weekly dashboard
 
-- 매주 월요일 아침 11시 20분에 지난 주 통계를 지정된 active 채널로 보냅니다.
+- OKE의 `pupuri-weekly-dashboard` CronJob이 매주 월요일 오전 11시 20분(KST)에 지난 주 통계를 Discord `#잡담방`으로 보냅니다.
 
 ### heywaffle
 
 - 칭찬스티커로 와플을 줄 수 있습니다.
 - Discord에서는 `/waffle @member [count]` 또는 다른 회원 메시지에 🧇 반응으로 지급합니다. 두 방법은 하루 5개 한도를 공유합니다. 같은 반응을 제거 후 다시 달아도 중복 지급되지 않습니다.
-- 기존 Slack 기록은 Discord 기록과 합치지 않습니다.
-- https://cloud.mongodb.com/v2/67979f416121847ae5d10c2a#/overview
+- Discord 운영은 `pupuri-prod` 전용 MongoDB의 빈 `waffle` 데이터베이스에서 시작합니다.
 
 ## setup
 
@@ -45,8 +44,7 @@ SLACK_WATCHER_CHANNEL_ID=C051TJXA7UZ
 DEPLOY_WATCHER_CHANNEL_ID=C051TJXA7UZ
 SLACK_WEEKLY_CHANNEL_ID=C051TJXA7UZ
 GITHUB_ORGANIZATION=wafflestudio
-MONGODB_URI=mongodb+srv://...
-TRUFFLE_API_KEY=...
+MONGODB_URI=mongodb://localhost:27017/waffle
 ```
 
 서버를 띄우려면 아래와 같이 수행해주세요.
@@ -65,25 +63,37 @@ bun send:weekly-dashboard
 
 서버는 `main` 브랜치에 머지하면 자동으로 배포됩니다. `deploy` GitHub Actions가 이미지를 OCIR에 푸시한 뒤 `waffle-world-oci/argocd/pupuri-prod/kustomization.yaml`의 이미지 태그를 갱신하고, Argo CD가 새 이미지를 동기화합니다.
 
-배포 워크플로에는 `DEPLOYER_APP_PRIVATE_KEY` 저장소 시크릿이 필요합니다. 이 키의 GitHub App은 `waffle-world-oci`에 `contents: write` 권한으로 설치되어 있어야 합니다.
+배포 워크플로에는 `OCI_AUTH_TOKEN`과 `DEPLOYER_APP_PRIVATE_KEY` 저장소 시크릿이 필요합니다. 이 키의 GitHub App은 `waffle-world-oci`에 `contents: write` 권한으로 설치되어 있어야 합니다. 서버와 주간 통계 CronJob은 같은 이미지 태그를 사용합니다.
 
-weekly dashboard 는 github actions 로 수행되기에, main에 머지만 되었다면 별도의 배포가 필요하진 않습니다.
+서버와 주간 통계의 JSON 에러 로그는 운영 클러스터의 Alloy를 거쳐 Loki에서 조회합니다.
 
 ## Discord 전환 준비
 
 Discord 애플리케이션 `1582792660815450335`를 서버 `1496684926437691392`에 설치합니다. 서버 실행 시 `DISCORD_ENABLED=true`, `SLACK_ENABLED=false`, `DISCORD_APPLICATION_ID`, `DISCORD_GUILD_ID`, `DISCORD_DEPLOY_CHANNEL_ID`를 설정합니다. 🧇는 일반 유니코드 이모지라 별도 ID가 필요하지 않습니다.
 
-`waffle-world-oci`의 `pupuri-prod`는 OCI Vault의 `pupuri-runtime` JSON을 ExternalSecret으로 읽습니다. JSON에는 다음 키가 필요합니다. 값은 코드나 채팅에 넣지 않습니다.
+OCI Vault의 `wafflestudio-vault`에 아래 JSON 시크릿 두 개를 등록합니다. External Secrets가 `pupuri-prod`에 같은 이름의 Kubernetes Secret으로 동기화합니다.
 
-```json
-{
-  "DISCORD_BOT_TOKEN": "...",
-  "GITHUB_WEBHOOK_SECRET": "...",
-  "MONGODB_URI": "mongodb+srv://...",
-  "TRUFFLE_API_KEY": "..."
-}
+| Vault 시크릿 | JSON 키 | 용도 |
+| --- | --- | --- |
+| `pupuri-runtime` | `DISCORD_BOT_TOKEN` | 봇과 주간 통계 발송 |
+| `pupuri-runtime` | `GITHUB_WEBHOOK_SECRET` | GitHub 배포 이벤트 서명 검증 |
+| `pupuri-runtime` | `GHP_ACCESS_TOKEN` | 주간 통계용 저장소 및 PR 조회 |
+| `pupuri-mongodb` | `MONGODB_ROOT_PASSWORD` | MongoDB 초기 관리자 계정 |
+| `pupuri-mongodb` | `MONGODB_PASSWORD` | `waffle` DB에 `readWrite` 권한을 가진 `pupuri` 계정 |
+
+DB 비밀번호는 각각 새로 생성합니다. 서버와 CronJob은 `mongodb://pupuri-mongodb:27017/waffle` 및 별도로 주입된 DB 계정으로 접속합니다. 기존 Atlas URI와 Truffle 키, Actions의 주간 통계 시크릿과 변수는 전환 후 사용하지 않습니다. MongoDB 초기화 스크립트는 빈 PVC에서 한 번 실행됩니다. DB 비밀번호를 변경할 때는 MongoDB 사용자와 Vault 값을 함께 갱신하고 서버를 재시작합니다.
+
+1. 두 Vault 시크릿을 준비합니다. [조직 GitHub 웹훅](https://github.com/organizations/wafflestudio/settings/hooks/458839006)의 Secret에도 같은 `GITHUB_WEBHOOK_SECRET` 값을 등록하고 `Workflow runs` 구독을 확인합니다.
+2. Pupuri 코드 PR을 먼저 머지합니다. 배포 워크플로가 서버와 주간 통계를 모두 포함한 새 이미지 태그를 GitOps에 반영했는지 확인한 뒤, 인프라 PR을 머지합니다.
+3. Argo CD에서 ExternalSecret 두 개, MongoDB StatefulSet과 PVC가 준비됐는지 확인합니다. Deployment는 `replicas: 0`, CronJob은 `suspend: true`로 시작합니다.
+4. 수동 Job을 `team-infra` (`1499456657527279646`)로 실행해 주간 통계를 테스트합니다. Deployment를 1개로 올려 같은 채널에서 배포 알림을 확인하고 `/waffle` 명령과 🧇 반응을 시험합니다.
+5. 검증 후 배포 알림 채널을 `deploy-watcher` (`1523572242473287820`)로 바꾸고 CronJob의 `suspend`를 해제해 `#잡담방` (`1530903101966647447`) 정기 발송을 시작합니다.
+
+수동 Job의 채널을 지정하는 예입니다.
+
+```bash
+kubectl -n pupuri-prod create job "pupuri-weekly-test-$(date +%s)" \
+  --from=cronjob/pupuri-weekly-dashboard --dry-run=client -o json |
+  jq '(.spec.template.spec.containers[].env[] | select(.name == "DISCORD_WEEKLY_CHANNEL_ID").value) = "1499456657527279646"' |
+  kubectl -n pupuri-prod create -f -
 ```
-
-`GITHUB_WEBHOOK_SECRET`는 [조직 GitHub 웹훅](https://github.com/organizations/wafflestudio/settings/hooks/458839006)의 Secret에도 같은 값으로 설정해야 합니다. Discord 모드에서는 서명 없는 배포 웹훅을 거절합니다. 현재 운영 Deployment는 `replicas: 0`이므로 시크릿 준비 및 검증 후 1로 올립니다. 첫 배포 알림 채널은 `team-infra` (`1499456657527279646`)로 설정하고, 검증 후 `deploy-watcher` (`1523572242473287820`)로 바꿉니다.
-
-주간 통계는 GitHub Actions에서 실행됩니다. Pupuri 저장소 Actions secret `DISCORD_BOT_TOKEN`에 같은 봇 토큰을 추가한 뒤 수동 실행 `send-weekly-dashboard`의 `team-infra` 대상을 선택해 시험합니다. 정기 발송을 Discord로 전환할 때 Actions 변수 `PUPURI_WEEKLY_PROVIDER=discord`를 설정하면 매주 `#잡담방` (`1530903101966647447`)으로 발송됩니다. 변수가 없으면 기존 Slack 발송을 유지합니다.

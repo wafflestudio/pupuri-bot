@@ -9,6 +9,7 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 import type { getGiveWaffleUsecase } from '../usecases/GiveWaffleUsecase';
+import { logError } from '../utils/logError';
 
 type Give = ReturnType<typeof getGiveWaffleUsecase>['give'];
 
@@ -58,7 +59,7 @@ export const startDiscordBot = async ({
       });
       await interaction.editReply(formatResult(result, recipient.id, count));
     } catch (error) {
-      console.error('Discord waffle command failed', error);
+      logError('Discord waffle command failed', error);
       if (interaction.deferred)
         await interaction.editReply('와플 처리에 실패했어요. 잠시 후 다시 시도해주세요.');
     }
@@ -84,11 +85,11 @@ export const startDiscordBot = async ({
           .catch(() => {});
       }
     } catch (error) {
-      console.error('Discord waffle reaction failed', error);
+      logError('Discord waffle reaction failed', error);
     }
   });
 
-  client.on(Events.Error, (error) => console.error('Discord gateway error', error));
+  client.on(Events.Error, (error) => logError('Discord gateway error', error));
   await client.login(token);
   const rest = new REST({ version: '10' }).setToken(token);
   await rest.post(Routes.applicationGuildCommands(applicationId, guildId), {

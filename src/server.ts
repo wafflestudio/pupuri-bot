@@ -1,21 +1,19 @@
 import { WebClient } from '@slack/web-api';
-import { getTruffleClient } from '@wafflestudio/truffle-bunjs';
-import { MongoClient, ServerApiVersion } from 'mongodb';
 import { z } from 'zod';
+import { createMongoClient } from './infrastructures/createMongoClient';
 import { implementDiscordMessageSender } from './infrastructures/implementDiscordMessageSender';
 import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
 import { startDiscordBot } from './infrastructures/startDiscordBot';
 import { handle } from './main';
 import { getGiveWaffleUsecase } from './usecases/GiveWaffleUsecase';
+import { logError } from './utils/logError';
 
 const PORT = 3000;
 
-const truffleApiKey = process.env.TRUFFLE_API_KEY;
 const slackAuthToken = process.env.SLACK_AUTH_TOKEN;
 const slackBotToken = process.env.SLACK_BOT_TOKEN;
 const slackWatcherChannelId = process.env.SLACK_WATCHER_CHANNEL_ID;
 const deployWatcherChannelId = process.env.DEPLOY_WATCHER_CHANNEL_ID;
-const mongoDBUri = process.env.MONGODB_URI;
 const slackEnabled = process.env.SLACK_ENABLED !== 'false';
 const discordEnabled = process.env.DISCORD_ENABLED === 'true';
 const discordBotToken = process.env.DISCORD_BOT_TOKEN;
@@ -25,12 +23,10 @@ const discordDeployChannelId = process.env.DISCORD_DEPLOY_CHANNEL_ID;
 const githubWebhookSecret = process.env.GITHUB_WEBHOOK_SECRET;
 const NODE_ENV = z.enum(['production', 'development', 'test']).parse(process.env.NODE_ENV);
 
-if (truffleApiKey === undefined) throw new Error('Missing Truffle API Key');
 if (slackEnabled && !slackAuthToken) throw new Error('Missing Slack Auth Token');
 if (slackEnabled && !slackBotToken) throw new Error('Missing Slack Bot Token');
 if (slackEnabled && !slackWatcherChannelId) throw new Error('Missing Slack Watcher Channel ID');
 if (slackEnabled && !deployWatcherChannelId) throw new Error('Missing Deploy Watcher Channel ID');
-if (mongoDBUri === undefined) throw new Error('Missing MongoDB URI');
 if (
   discordEnabled &&
   (!discordBotToken || !discordApplicationId || !discordGuildId || !discordDeployChannelId)
@@ -38,19 +34,13 @@ if (
   throw new Error('Missing Discord bot configuration');
 if (discordEnabled && !githubWebhookSecret) throw new Error('Missing GitHub webhook secret');
 
-const mongoClient = new MongoClient(mongoDBUri, { serverApi: ServerApiVersion.v1 });
+const mongoClient = createMongoClient();
 const slackClient = new WebClient(slackAuthToken ?? '').chat;
-const truffleClient = getTruffleClient({
-  apiKey: truffleApiKey,
-  app: { name: 'pupuri-bot', phase: 'prod' },
-  enabled: NODE_ENV === 'production',
-});
 const dependencies = {
   discordSender:
     discordEnabled && discordBotToken ? implementDiscordMessageSender(discordBotToken) : undefined,
   mongoClient,
   slackClient,
-  truffleClient,
   wadotClient: {
     listUsers: () =>
       fetch('https://wadot-api.wafflestudio.com/api/v1/users').then(
@@ -60,16 +50,22 @@ const dependencies = {
   },
 };
 
-await mongoClient.connect();
+try {
+  await mongoClient.connect();
 
-if (discordEnabled && discordBotToken && discordApplicationId && discordGuildId) {
-  const waffleRepository = implementMongoAtlasWaffleRepository({ mongoClient });
-  await startDiscordBot({
-    applicationId: discordApplicationId,
-    give: getGiveWaffleUsecase({ waffleRepository }).give,
-    guildId: discordGuildId,
-    token: discordBotToken,
-  });
+  if (discordEnabled && discordBotToken && discordApplicationId && discordGuildId) {
+    const waffleRepository = implementMongoAtlasWaffleRepository({ mongoClient });
+    await startDiscordBot({
+      applicationId: discordApplicationId,
+      give: getGiveWaffleUsecase({ waffleRepository }).give,
+      guildId: discordGuildId,
+      token: discordBotToken,
+    });
+  }
+} catch (error) {
+  logError('Pupuri startup failed', error);
+  await mongoClient.close();
+  process.exit(1);
 }
 
 process.on('exit', () => {
