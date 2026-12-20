@@ -3,6 +3,31 @@ import { getScore } from '../entities/Score';
 import type { Log } from '../entities/Waffle';
 import type { WeeklyPresenter } from '../ports/WeeklyPresenter';
 
+type GitHubActor = { login: string; type: string };
+
+const assistantBotLogins = new Set([
+  'chatgpt-codex-connector',
+  'claude',
+  'claude-code',
+  'codex',
+  'gemini',
+  'gemini-cli',
+  'gemini-code-assist',
+  'openai-codex',
+]);
+
+const isAssistantBot = (actor: GitHubActor | null): boolean => {
+  if (!actor) return false;
+
+  const login = actor.login.toLowerCase();
+  if (login === 'gemini-cli-robot') return true;
+
+  return (
+    (actor.type === 'Bot' || login.endsWith('[bot]')) &&
+    assistantBotLogins.has(login.replace(/\[bot\]$/, ''))
+  );
+};
+
 export const getWeeklyWaffleStudioDashboardUsecase = ({
   githubApiRepository,
   memberRepository,
@@ -25,12 +50,14 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
         state?: 'closed';
         direction?: 'desc';
       };
-    }) => Promise<{ assigneeGithubUsername: string | null; mergedAt: Date | null }[]>;
+    }) => Promise<
+      { assignee: GitHubActor | null; author: GitHubActor | null; mergedAt: Date | null }[]
+    >;
     listRepositoryComments: (args: {
       organization: string;
       repository: string;
       options?: { perPage?: number; sort?: 'created_at'; direction?: 'desc' };
-    }) => Promise<{ userGithubUsername: string; createdAt: Date }[]>;
+    }) => Promise<{ author: GitHubActor; createdAt: Date }[]>;
   };
   waffleRepository: {
     listLogs: (_: {
@@ -69,8 +96,12 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
           }),
         ]);
         return {
-          comments: comments.filter((comment) => comment.createdAt > aWeekAgo),
-          pullRequests: pullRequests.filter((pr) => pr.mergedAt !== null && pr.mergedAt > aWeekAgo),
+          comments: comments.filter(
+            (comment) => comment.createdAt > aWeekAgo && !isAssistantBot(comment.author),
+          ),
+          pullRequests: pullRequests.filter(
+            (pr) => pr.mergedAt !== null && pr.mergedAt > aWeekAgo && !isAssistantBot(pr.author),
+          ),
           repo,
         };
       }),
@@ -79,21 +110,23 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
     const byUser = new Map<string, { pullRequestCount: number; commentCount: number }>();
     for (const detail of details) {
       for (const pr of detail.pullRequests) {
-        if (!pr.assigneeGithubUsername) continue;
-        const current = byUser.get(pr.assigneeGithubUsername) ?? {
+        const assignee = isAssistantBot(pr.assignee) ? null : pr.assignee;
+        const githubUsername = (assignee ?? pr.author)?.login;
+        if (!githubUsername) continue;
+        const current = byUser.get(githubUsername) ?? {
           commentCount: 0,
           pullRequestCount: 0,
         };
         current.pullRequestCount++;
-        byUser.set(pr.assigneeGithubUsername, current);
+        byUser.set(githubUsername, current);
       }
       for (const comment of detail.comments) {
-        const current = byUser.get(comment.userGithubUsername) ?? {
+        const current = byUser.get(comment.author.login) ?? {
           commentCount: 0,
           pullRequestCount: 0,
         };
         current.commentCount++;
-        byUser.set(comment.userGithubUsername, current);
+        byUser.set(comment.author.login, current);
       }
     }
     const topUsers = [...byUser.entries()]

@@ -27,7 +27,11 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
       ],
       listRepositoryComments: async () => [],
       listRepositoryPullRequests: async () => [
-        { assigneeGithubUsername: 'github-contributor', mergedAt: new Date() },
+        {
+          assignee: null,
+          author: { login: 'github-contributor', type: 'User' },
+          mergedAt: new Date(),
+        },
       ],
     },
     memberRepository: { getAllMembers },
@@ -48,4 +52,48 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
   expect(message).toContain('@github-contributor');
   expect(message).toContain('<@123>');
   expect(message).toContain('<@456>');
+});
+
+test('excludes assistant-authored PRs and review comments before computing both rankings', async () => {
+  const now = new Date();
+  const human = { login: 'claude', type: 'User' };
+  const humanAssignee = { login: 'human-assignee', type: 'User' };
+  const claude = { login: 'claude[bot]', type: 'Bot' };
+  const gemini = { login: 'gemini-code-assist[bot]', type: 'Bot' };
+  const geminiRobot = { login: 'gemini-cli-robot', type: 'User' };
+  const codex = { login: 'chatgpt-codex-connector[bot]', type: 'Bot' };
+  const otherBot = { login: 'dependabot[bot]', type: 'Bot' };
+  const send = mock(async (_: WeeklySummary) => {});
+  const usecase = getWeeklyWaffleStudioDashboardUsecase({
+    githubApiRepository: {
+      listOrganizationRepositories: async () => [
+        { name: 'pupuri-bot', webUrl: 'https://github.com/wafflestudio/pupuri-bot' },
+      ],
+      listRepositoryComments: async () =>
+        [human, claude, gemini, codex, otherBot].map((author) => ({ author, createdAt: now })),
+      listRepositoryPullRequests: async () => [
+        { assignee: codex, author: human, mergedAt: now },
+        ...[claude, gemini, geminiRobot, codex].map((author) => ({
+          assignee: humanAssignee,
+          author,
+          mergedAt: now,
+        })),
+      ],
+    },
+    memberRepository: { getAllMembers: async () => ({ members: [] }) },
+    platform: 'discord',
+    presenter: { send },
+    waffleRepository: { listLogs: async () => ({ logs: [] }) },
+  });
+
+  await usecase.sendWeeklyDashboard('wafflestudio');
+
+  const summary = send.mock.calls[0]?.[0];
+  expect(summary?.topUsers).toMatchObject([
+    { commentCount: 1, githubUsername: 'claude', pullRequestCount: 1 },
+    { commentCount: 1, githubUsername: 'dependabot[bot]', pullRequestCount: 0 },
+  ]);
+  expect(summary?.topRepositories).toMatchObject([
+    { commentCount: 2, name: 'pupuri-bot', pullRequestCount: 1 },
+  ]);
 });
