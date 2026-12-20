@@ -46,7 +46,7 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
     const now = new Date();
     const aWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const [{ members }, repos, { logs }] = await Promise.all([
-      memberRepository.getAllMembers(),
+      platform === 'slack' ? memberRepository.getAllMembers() : { members: [] },
       githubApiRepository.listOrganizationRepositories({
         options: { perPage: 30, sort: 'pushed' },
         organization,

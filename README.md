@@ -23,6 +23,7 @@
 ### weekly dashboard
 
 - OKE의 `pupuri-weekly-dashboard` CronJob이 매주 월요일 오전 11시 20분(KST)에 지난 주 통계를 Discord `#잡담방`으로 보냅니다.
+- Discord 주간 통계는 GitHub 기여자를 GitHub 사용자명으로, 와플 순위를 지급 기록의 Discord ID로 표시합니다.
 
 ### heywaffle
 

@@ -15,14 +15,14 @@ export const getHeywaffleDashboardUsecase = ({
       edges: { from: string; to: string; count: number }[];
     }>;
   };
-  memberRepository: {
+  memberRepository?: {
     getAllMembers: () => Promise<{ members: { slackUserId: string; name: string }[] }>;
   };
 }): HeywaffleDashboardUsecase => {
   return {
     getGraphData: async () => {
       const { vertexes: summaries, edges } = await waffleRepository.summarizeAllLogs();
-      const { members } = await memberRepository.getAllMembers();
+      const { members } = (await memberRepository?.getAllMembers()) ?? { members: [] };
       const memberNames = new Map(members.map((member) => [member.slackUserId, member.name]));
 
       const vertexes = summaries.map((d) => ({

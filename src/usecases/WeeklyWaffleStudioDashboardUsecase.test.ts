@@ -3,7 +3,7 @@ import { formatDiscordWeeklySummary } from '../infrastructures/implementDiscordW
 import type { WeeklySummary } from '../ports/WeeklyPresenter';
 import { getWeeklyWaffleStudioDashboardUsecase } from './WeeklyWaffleStudioDashboardUsecase';
 
-test('Discord weekly report uses Discord waffle logs and renders member IDs', async () => {
+test('Discord weekly report uses GitHub names and Discord IDs without looking up WADOT members', async () => {
   const listLogs = mock(async (_: { from: Date; to: Date; platform: 'slack' | 'discord' }) => ({
     logs: [
       {
@@ -16,6 +16,9 @@ test('Discord weekly report uses Discord waffle logs and renders member IDs', as
       },
     ],
   }));
+  const getAllMembers = mock(async () => {
+    throw new Error('WADOT is unavailable');
+  });
   const send = mock(async (_: WeeklySummary) => {});
   const usecase = getWeeklyWaffleStudioDashboardUsecase({
     githubApiRepository: {
@@ -23,14 +26,17 @@ test('Discord weekly report uses Discord waffle logs and renders member IDs', as
         { name: 'pupuri-bot', webUrl: 'https://github.com/wafflestudio/pupuri-bot' },
       ],
       listRepositoryComments: async () => [],
-      listRepositoryPullRequests: async () => [],
+      listRepositoryPullRequests: async () => [
+        { assigneeGithubUsername: 'github-contributor', mergedAt: new Date() },
+      ],
     },
-    memberRepository: { getAllMembers: async () => ({ members: [] }) },
+    memberRepository: { getAllMembers },
     platform: 'discord',
     presenter: { send },
     waffleRepository: { listLogs },
   });
   await usecase.sendWeeklyDashboard('wafflestudio');
+  expect(getAllMembers).not.toHaveBeenCalled();
   expect(listLogs.mock.calls[0]?.[0]).toMatchObject({ platform: 'discord' });
   const summary = send.mock.calls[0]?.[0];
   expect(summary?.topWaffles).toEqual([
@@ -38,5 +44,8 @@ test('Discord weekly report uses Discord waffle logs and renders member IDs', as
     { gives: 0, member: undefined, takes: 2, userId: '456' },
   ]);
   if (!summary) throw new Error('Missing weekly summary');
-  expect(formatDiscordWeeklySummary(summary)).toContain('<@123>');
+  const message = formatDiscordWeeklySummary(summary);
+  expect(message).toContain('@github-contributor');
+  expect(message).toContain('<@123>');
+  expect(message).toContain('<@456>');
 });

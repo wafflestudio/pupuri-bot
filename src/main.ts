@@ -56,12 +56,13 @@ export const handle = async (
     },
     waffleRepository: implementMongoAtlasWaffleRepository(dependencies),
   });
+  const memberRepository = implementMemberWaffleDotComRepository(dependencies);
   const heywaffleDashboardUsecase = getHeywaffleDashboardUsecase({
-    memberRepository: implementMemberWaffleDotComRepository(dependencies),
+    memberRepository: env.notificationProvider === 'discord' ? undefined : memberRepository,
     waffleRepository: implementMongoAtlasWaffleRepository(dependencies),
   });
   const slackDeployUsecase = getDeployWatcherUsecase({
-    memberRepository: implementMemberWaffleDotComRepository(dependencies),
+    memberRepository,
     messengerPresenter: implementSlackPresenter({
       channelId: env.deployWatcherChannelId,
       slackClient: dependencies.slackClient,

@@ -83,6 +83,31 @@ afterEach(() => {
   setSystemTime();
 });
 
+test('Discord waffle dashboard can render logs while WADOT is unavailable', async () => {
+  const listUsers = mock(async () => {
+    throw new Error('WADOT is unavailable');
+  });
+  const db = (() => ({
+    collection: () => ({
+      aggregate: () => ({
+        next: async () => ({
+          edges: [{ count: 2, from: '123', to: '456' }],
+          vertexes: [{ given: 2, taken: 0, user: '123' }],
+        }),
+      }),
+    }),
+  })) as unknown as Deps['mongoClient']['db'];
+  const response = await handle(
+    { ...deps, mongoClient: { db }, wadotClient: { listUsers } },
+    { ...env, notificationProvider: 'discord', slackEnabled: false },
+    new Request(`${BASE_URL}/dashboard`),
+  );
+
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain('"id":"123"');
+  expect(listUsers).not.toHaveBeenCalled();
+});
+
 describe('health check api', () => {
   const getRequest = () => new Request(`${BASE_URL}/health-check`);
 
