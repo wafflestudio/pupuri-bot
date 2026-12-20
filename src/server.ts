@@ -1,6 +1,7 @@
 import { WebClient } from '@slack/web-api';
 import { z } from 'zod';
 import { createMongoClient } from './infrastructures/createMongoClient';
+import { implementDiscordDisplayNameLookup } from './infrastructures/implementDiscordDisplayNameLookup';
 import { implementDiscordMessageSender } from './infrastructures/implementDiscordMessageSender';
 import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
 import { startDiscordBot } from './infrastructures/startDiscordBot';
@@ -35,31 +36,22 @@ if (
 if (discordEnabled && !githubWebhookSecret) throw new Error('Missing GitHub webhook secret');
 
 const mongoClient = createMongoClient();
-const slackClient = new WebClient(slackAuthToken ?? '').chat;
-const dependencies = {
-  discordSender:
-    discordEnabled && discordBotToken ? implementDiscordMessageSender(discordBotToken) : undefined,
-  mongoClient,
-  slackClient,
-  wadotClient: {
-    listUsers: () =>
-      fetch('https://wadot-api.wafflestudio.com/api/v1/users').then(
-        (res) =>
-          res.json() as Promise<{ github_id: string; slack_id: string; first_name: string }[]>,
-      ),
-  },
-};
+let getDiscordDisplayName: ReturnType<typeof implementDiscordDisplayNameLookup> | undefined;
 
 try {
   await mongoClient.connect();
 
   if (discordEnabled && discordBotToken && discordApplicationId && discordGuildId) {
     const waffleRepository = implementMongoAtlasWaffleRepository({ mongoClient });
-    await startDiscordBot({
+    const discordClient = await startDiscordBot({
       applicationId: discordApplicationId,
       give: getGiveWaffleUsecase({ waffleRepository }).give,
       guildId: discordGuildId,
       token: discordBotToken,
+    });
+    getDiscordDisplayName = implementDiscordDisplayNameLookup({
+      guildId: discordGuildId,
+      rest: discordClient.rest,
     });
   }
 } catch (error) {
@@ -71,6 +63,21 @@ try {
 process.on('exit', () => {
   mongoClient.close();
 });
+
+const dependencies = {
+  discordSender:
+    discordEnabled && discordBotToken ? implementDiscordMessageSender(discordBotToken) : undefined,
+  getDiscordDisplayName,
+  mongoClient,
+  slackClient: new WebClient(slackAuthToken ?? '').chat,
+  wadotClient: {
+    listUsers: () =>
+      fetch('https://wadot-api.wafflestudio.com/api/v1/users').then(
+        (res) =>
+          res.json() as Promise<{ github_id: string; slack_id: string; first_name: string }[]>,
+      ),
+  },
+};
 
 Bun.serve({
   fetch(req) {

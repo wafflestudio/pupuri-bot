@@ -11,6 +11,7 @@ import {
 import { createHmac } from 'node:crypto';
 import type { ChatGetPermalinkResponse, ChatPostMessageResponse } from '@slack/web-api';
 import { randomUUIDv7 } from 'bun';
+import { implementDiscordDisplayNameLookup } from './infrastructures/implementDiscordDisplayNameLookup';
 import { handle } from './main';
 
 type Deps = Parameters<typeof handle>[0];
@@ -83,28 +84,69 @@ afterEach(() => {
   setSystemTime();
 });
 
-test('Discord waffle dashboard can render logs while WADOT is unavailable', async () => {
+test('Discord waffle dashboard resolves saved IDs without WADOT and tolerates missing members', async () => {
   const listUsers = mock(async () => {
     throw new Error('WADOT is unavailable');
+  });
+  const lookupMember = mock(async (path: string) => {
+    if (path.endsWith('/123')) {
+      return { nick: '준호 <인프라>', user: { global_name: '다른 이름', username: 'member-one' } };
+    }
+    if (path.endsWith('/456')) {
+      return { nick: null, user: { global_name: '수현', username: 'member-two' } };
+    }
+    throw new Error('Unknown Discord member');
+  });
+  const getDiscordDisplayName = implementDiscordDisplayNameLookup({
+    guildId: '999',
+    rest: { get: lookupMember },
   });
   const db = (() => ({
     collection: () => ({
       aggregate: () => ({
         next: async () => ({
-          edges: [{ count: 2, from: '123', to: '456' }],
-          vertexes: [{ given: 2, taken: 0, user: '123' }],
+          edges: [
+            { count: 1, from: '123', to: '456' },
+            { count: 1, from: '123', to: '789' },
+          ],
+          vertexes: [
+            { given: 2, taken: 0, user: '123' },
+            { given: 0, taken: 1, user: '456' },
+            { given: 0, taken: 1, user: '789' },
+          ],
         }),
       }),
     }),
   })) as unknown as Deps['mongoClient']['db'];
-  const response = await handle(
-    { ...deps, mongoClient: { db }, wadotClient: { listUsers } },
-    { ...env, notificationProvider: 'discord', slackEnabled: false },
-    new Request(`${BASE_URL}/dashboard`),
-  );
+  const renderDashboard = () =>
+    handle(
+      { ...deps, getDiscordDisplayName, mongoClient: { db }, wadotClient: { listUsers } },
+      { ...env, notificationProvider: 'discord', slackEnabled: false },
+      new Request(`${BASE_URL}/dashboard`),
+    );
+  const [response, repeatedResponse] = await Promise.all([renderDashboard(), renderDashboard()]);
 
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain('"id":"123"');
+  const html = await response.text();
+  expect(await repeatedResponse.text()).toBe(html);
+  expect(JSON.parse(html.match(/const gData = (.+);/)?.[1] ?? '')).toEqual({
+    links: [
+      { count: 1, source: '123', target: '456' },
+      { count: 1, source: '123', target: '789' },
+    ],
+    nodes: [
+      { count: 2, id: '123', title: '준호 <인프라> (2)' },
+      { count: 1, id: '456', title: '수현 (1)' },
+      { count: 1, id: '789', title: '- (1)' },
+    ],
+  });
+  expect(html).not.toContain('<인프라>');
+  expect(html).toContain('label.textContent = node.title;');
+  expect(lookupMember.mock.calls.map(([path]) => path)).toEqual([
+    '/guilds/999/members/123',
+    '/guilds/999/members/456',
+    '/guilds/999/members/789',
+  ]);
   expect(listUsers).not.toHaveBeenCalled();
 });
 

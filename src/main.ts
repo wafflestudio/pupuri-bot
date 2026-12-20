@@ -24,6 +24,7 @@ export const handle = async (
       listUsers: () => Promise<{ github_id: string; slack_id: string; first_name: string }[]>;
     };
     discordSender?: ChannelMessageSender;
+    getDiscordDisplayName?: (userId: string) => Promise<string | undefined>;
   },
   env: {
     slackBotToken: string;
@@ -58,6 +59,8 @@ export const handle = async (
   });
   const memberRepository = implementMemberWaffleDotComRepository(dependencies);
   const heywaffleDashboardUsecase = getHeywaffleDashboardUsecase({
+    getDiscordDisplayName:
+      env.notificationProvider === 'discord' ? dependencies.getDiscordDisplayName : undefined,
     memberRepository: env.notificationProvider === 'discord' ? undefined : memberRepository,
     waffleRepository: implementMongoAtlasWaffleRepository(dependencies),
   });
@@ -168,6 +171,11 @@ export const handle = async (
 };
 
 const html = (data: Awaited<ReturnType<HeywaffleDashboardUsecase['getGraphData']>>) => {
+  const graphData = JSON.stringify({
+    links: data.edges.map(({ count, from, to }) => ({ count, source: from, target: to })),
+    nodes: data.vertexes,
+  }).replaceAll('<', '\\u003c');
+
   return `
 <!DOCTYPE html>
 <html lang="ko">
@@ -179,15 +187,16 @@ const html = (data: Awaited<ReturnType<HeywaffleDashboardUsecase['getGraphData']
       <div id="graph"></div>
 
       <script>
-        const gData = {
-          nodes: ${JSON.stringify(data.vertexes)},
-          links: ${JSON.stringify(data.edges.map((e) => ({ count: e.count, source: e.from, target: e.to })))}
-        };
+        const gData = ${graphData};
 
         const Graph = ForceGraph3D()
           (document.getElementById('graph'))
           .nodeVal(node => node.count / 10) // use val for node size
-          .nodeLabel(node => node.title)
+          .nodeLabel(node => {
+            const label = document.createElement('div');
+            label.textContent = node.title;
+            return label;
+          })
           .linkWidth(link => link.count * 0.03) // use weight for link thickness
           .graphData(gData);
       </script>

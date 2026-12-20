@@ -8,6 +8,7 @@ export type HeywaffleDashboardUsecase = {
 export const getHeywaffleDashboardUsecase = ({
   waffleRepository,
   memberRepository,
+  getDiscordDisplayName,
 }: {
   waffleRepository: {
     summarizeAllLogs: () => Promise<{
@@ -18,6 +19,7 @@ export const getHeywaffleDashboardUsecase = ({
   memberRepository?: {
     getAllMembers: () => Promise<{ members: { slackUserId: string; name: string }[] }>;
   };
+  getDiscordDisplayName?: (userId: string) => Promise<string | undefined>;
 }): HeywaffleDashboardUsecase => {
   return {
     getGraphData: async () => {
@@ -25,11 +27,15 @@ export const getHeywaffleDashboardUsecase = ({
       const { members } = (await memberRepository?.getAllMembers()) ?? { members: [] };
       const memberNames = new Map(members.map((member) => [member.slackUserId, member.name]));
 
-      const vertexes = summaries.map((d) => ({
-        count: d.given + d.taken,
-        id: d.user,
-        title: [memberNames.get(d.user) ?? '-', `(${d.given + d.taken})`].join(' '),
-      }));
+      const vertexes = await Promise.all(
+        summaries.map(async ({ user, given, taken }) => {
+          const name = getDiscordDisplayName
+            ? await getDiscordDisplayName(user)
+            : memberNames.get(user);
+          const count = given + taken;
+          return { count, id: user, title: `${name ?? '-'} (${count})` };
+        }),
+      );
 
       return { edges, vertexes };
     },
