@@ -142,6 +142,7 @@ test('Discord waffle dashboard resolves saved IDs without WADOT and tolerates mi
   });
   expect(html).not.toContain('<인프라>');
   expect(html).toContain('label.textContent = node.title;');
+  expect(html).toContain('3명 · 와플 2개');
   expect(lookupMember.mock.calls.map(([path]) => path)).toEqual([
     '/guilds/999/members/123',
     '/guilds/999/members/456',
