@@ -29,9 +29,8 @@ export const implementGithubOctokitRepository = ({
         })
         .then((res) =>
           res.data.map((d) => ({
-            body: d.body,
+            author: d.user,
             createdAt: new Date(d.created_at),
-            userGithubUsername: d.user.login,
           })),
         ),
 
@@ -47,8 +46,8 @@ export const implementGithubOctokitRepository = ({
         })
         .then((res) =>
           res.data.map((d) => ({
-            ...d,
-            assigneeGithubUsername: d.assignee?.login ?? d.user?.login ?? null,
+            assignee: d.assignee,
+            author: d.user,
             mergedAt: d.merged_at !== null ? new Date(d.merged_at) : null,
           })),
         ),

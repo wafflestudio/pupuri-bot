@@ -27,3 +27,6 @@ jobs:
 
       - name: Test
         run: bun test
+
+      - name: Build server and weekly dashboard
+        run: bun run build

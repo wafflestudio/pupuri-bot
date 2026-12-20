@@ -15,6 +15,7 @@ export type DeplyWatcherUsecase = {
     repository: string;
     workflowId: number;
     workflowUrl: string;
+    conclusion?: string | null;
   }) => Promise<void>;
   handleActionComplete: (body: {
     workflowName: string;

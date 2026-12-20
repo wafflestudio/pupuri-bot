@@ -1,29 +1,45 @@
 import { WebClient } from '@slack/web-api';
-import { MongoClient, ServerApiVersion } from 'mongodb';
+import { createMongoClient } from './infrastructures/createMongoClient';
+import { implementDiscordMessageSender } from './infrastructures/implementDiscordMessageSender';
+import { implementDiscordWeeklyPresenter } from './infrastructures/implementDiscordWeeklyPresenter';
 import { implementGithubOctokitRepository } from './infrastructures/implementGithubOctokitRepository';
 import { implementMemberWaffleDotComRepository } from './infrastructures/implementMemberWaffleDotComRepository';
 import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
+import { implementSlackWeeklyPresenter } from './infrastructures/implementSlackWeeklyPresenter';
+import type { WeeklyPresenter } from './ports/WeeklyPresenter';
 import { getWeeklyWaffleStudioDashboardUsecase } from './usecases/WeeklyWaffleStudioDashboardUsecase';
+import { logError } from './utils/logError';
 
 const slackAuthToken = process.env.SLACK_AUTH_TOKEN;
 const githubAccessToken = process.env.GHP_ACCESS_TOKEN;
 const slackWeeklyChannelId = process.env.SLACK_WEEKLY_CHANNEL_ID;
 const githubOrganization = process.env.GITHUB_ORGANIZATION;
-const mongoDBUri = process.env.MONGODB_URI;
+const provider = process.env.WEEKLY_PROVIDER ?? 'slack';
+const discordBotToken = process.env.DISCORD_BOT_TOKEN;
+const discordWeeklyChannelId = process.env.DISCORD_WEEKLY_CHANNEL_ID;
 
-if (slackAuthToken === undefined) throw new Error('Missing Slack Auth Token');
-if (githubAccessToken === undefined) throw new Error('Missing Github Access Token');
-if (slackWeeklyChannelId === undefined) throw new Error('Missing Slack Weekly Channel ID');
-if (githubOrganization === undefined) throw new Error('Missing Github Organization');
-if (mongoDBUri === undefined) throw new Error('Missing MongoDB URI');
+if (provider !== 'slack' && provider !== 'discord') throw new Error('Invalid weekly provider');
+if (!githubAccessToken) throw new Error('Missing GitHub Access Token');
+if (!githubOrganization) throw new Error('Missing GitHub Organization');
 
-const mongoClient = new MongoClient(mongoDBUri, { serverApi: ServerApiVersion.v1 });
+const mongoClient = createMongoClient();
 
-mongoClient.connect();
-
-process.on('exit', () => {
-  mongoClient.close();
-});
+let presenter: WeeklyPresenter;
+if (provider === 'discord') {
+  if (!discordBotToken || !discordWeeklyChannelId)
+    throw new Error('Missing Discord weekly configuration');
+  presenter = implementDiscordWeeklyPresenter({
+    channelId: discordWeeklyChannelId,
+    sender: implementDiscordMessageSender(discordBotToken),
+  });
+} else {
+  if (!slackAuthToken || !slackWeeklyChannelId)
+    throw new Error('Missing Slack weekly configuration');
+  presenter = implementSlackWeeklyPresenter({
+    channelId: slackWeeklyChannelId,
+    slackClient: new WebClient(slackAuthToken).chat,
+  });
+}
 
 /**
 ██████╗ ███████╗██████╗ ███████╗███╗   ██╗██████╗ ███████╗███╗   ██╗ ██████╗██╗███████╗███████╗
@@ -47,21 +63,17 @@ const usecase = getWeeklyWaffleStudioDashboardUsecase({
         ),
     },
   }),
-  messageRepository: {
-    sendMessage: async ({ blocks, text }) => {
-      await new WebClient(slackAuthToken).chat.postMessage({
-        blocks,
-        channel: slackWeeklyChannelId,
-        text,
-      });
-    },
-  },
+  platform: provider,
+  presenter,
   waffleRepository: implementMongoAtlasWaffleRepository({ mongoClient }),
 });
 
-await usecase.sendWeeklyDashboard(githubOrganization).catch((error: unknown) => {
-  console.error(error);
-  throw error;
-});
-
-process.exit(0);
+try {
+  await mongoClient.connect();
+  await usecase.sendWeeklyDashboard(githubOrganization);
+} catch (error) {
+  logError('Weekly dashboard failed', error);
+  process.exitCode = 1;
+} finally {
+  await mongoClient.close();
+}

@@ -1,18 +1,39 @@
-import type { AnyBlock } from '@slack/web-api';
 import type { Member } from '../entities/Member';
 import { getScore } from '../entities/Score';
-import { Emoji, type SlackID } from '../entities/Slack';
 import type { Log } from '../entities/Waffle';
+import type { WeeklyPresenter } from '../ports/WeeklyPresenter';
 
-type WeeklyWaffleStudioDashboardUsecase = {
-  sendWeeklyDashboard: (organization: string) => Promise<void>;
+type GitHubActor = { login: string; type: string };
+
+const assistantBotLogins = new Set([
+  'chatgpt-codex-connector',
+  'claude',
+  'claude-code',
+  'codex',
+  'gemini',
+  'gemini-cli',
+  'gemini-code-assist',
+  'openai-codex',
+]);
+
+const isAssistantBot = (actor: GitHubActor | null): boolean => {
+  if (!actor) return false;
+
+  const login = actor.login.toLowerCase();
+  if (login === 'gemini-cli-robot') return true;
+
+  return (
+    (actor.type === 'Bot' || login.endsWith('[bot]')) &&
+    assistantBotLogins.has(login.replace(/\[bot\]$/, ''))
+  );
 };
 
 export const getWeeklyWaffleStudioDashboardUsecase = ({
   githubApiRepository,
-  messageRepository,
   memberRepository,
   waffleRepository,
+  presenter,
+  platform = 'slack',
 }: {
   memberRepository: { getAllMembers: () => Promise<{ members: Member[] }> };
   githubApiRepository: {
@@ -29,234 +50,126 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
         state?: 'closed';
         direction?: 'desc';
       };
-    }) => Promise<{ assigneeGithubUsername: string | null; mergedAt: Date | null }[]>; // 최근 업데이트된 100개만
+    }) => Promise<
+      { assignee: GitHubActor | null; author: GitHubActor | null; mergedAt: Date | null }[]
+    >;
     listRepositoryComments: (args: {
       organization: string;
       repository: string;
       options?: { perPage?: number; sort?: 'created_at'; direction?: 'desc' };
-    }) => Promise<{ userGithubUsername: string; createdAt: Date }[]>;
-  };
-  messageRepository: {
-    sendMessage: (_: { text: string; blocks: AnyBlock[] }) => Promise<void>;
+    }) => Promise<{ author: GitHubActor; createdAt: Date }[]>;
   };
   waffleRepository: {
-    listLogs: (_: { from: Date; to: Date }) => Promise<{ logs: Log[] }>;
+    listLogs: (_: {
+      from: Date;
+      to: Date;
+      platform: 'slack' | 'discord';
+    }) => Promise<{ logs: Log[] }>;
   };
-}): WeeklyWaffleStudioDashboardUsecase => {
-  return {
-    sendWeeklyDashboard: async (organization: string) => {
-      const { members } = await memberRepository.getAllMembers();
-      const aWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-      const repos = await githubApiRepository.listOrganizationRepositories({
+  presenter: WeeklyPresenter;
+  platform?: 'slack' | 'discord';
+}) => ({
+  sendWeeklyDashboard: async (organization: string): Promise<void> => {
+    const now = new Date();
+    const aWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const [{ members }, repos, { logs }] = await Promise.all([
+      platform === 'slack' ? memberRepository.getAllMembers() : { members: [] },
+      githubApiRepository.listOrganizationRepositories({
         options: { perPage: 30, sort: 'pushed' },
         organization,
-      });
-      const logs = await waffleRepository.listLogs({ from: aWeekAgo, to: new Date() });
-      const repoWithDetails = (
-        await Promise.all(
-          repos.map(async (repo) => {
-            const recentMergedPullRequests = (
-              await githubApiRepository.listRepositoryPullRequests({
-                options: {
-                  direction: 'desc',
-                  perPage: 100,
-                  sort: 'updated',
-                  state: 'closed',
-                },
-                organization,
-                repository: repo.name,
-              })
-            ).filter((pr) => pr.mergedAt !== null && pr.mergedAt > aWeekAgo);
+      }),
+      waffleRepository.listLogs({ from: aWeekAgo, platform, to: now }),
+    ]);
 
-            const recentCreatedComments = (
-              await githubApiRepository.listRepositoryComments({
-                options: {
-                  direction: 'desc',
-                  perPage: 100,
-                  sort: 'created_at',
-                },
-                organization,
-                repository: repo.name,
-              })
-            ).filter((c) => c.createdAt > aWeekAgo);
-
-            return [
-              {
-                comments: recentCreatedComments,
-                pullRequests: recentMergedPullRequests,
-                repository: repo,
-              },
-            ];
+    const details = await Promise.all(
+      repos.map(async (repo) => {
+        const [pullRequests, comments] = await Promise.all([
+          githubApiRepository.listRepositoryPullRequests({
+            options: { direction: 'desc', perPage: 100, sort: 'updated', state: 'closed' },
+            organization,
+            repository: repo.name,
           }),
-        )
-      ).flat();
-
-      const topLength = 3;
-
-      const topUsers = Object.entries(
-        repoWithDetails
-          .flatMap((r) => [
-            ...r.pullRequests.map((p) => ({
-              memberGithubUsername: p.assigneeGithubUsername,
-              type: 'pullRequest',
-            })),
-            ...r.comments.map((c) => ({
-              memberGithubUsername: c.userGithubUsername,
-              type: 'comment',
-            })),
-          ])
-          .reduce<Record<string, { pullRequestCount: number; commentCount: number }>>(
-            (acc, item) =>
-              item.memberGithubUsername !== null
-                ? {
-                    ...acc,
-                    [item.memberGithubUsername]: {
-                      commentCount:
-                        (acc[item.memberGithubUsername]?.commentCount ?? 0) +
-                        (item.type === 'comment' ? 1 : 0),
-                      pullRequestCount:
-                        (acc[item.memberGithubUsername]?.pullRequestCount ?? 0) +
-                        (item.type === 'pullRequest' ? 1 : 0),
-                    },
-                  }
-                : acc,
-            {},
+          githubApiRepository.listRepositoryComments({
+            options: { direction: 'desc', perPage: 100, sort: 'created_at' },
+            organization,
+            repository: repo.name,
+          }),
+        ]);
+        return {
+          comments: comments.filter(
+            (comment) => comment.createdAt > aWeekAgo && !isAssistantBot(comment.author),
           ),
-      )
-        .map(([member, { pullRequestCount, commentCount }]) => ({
-          commentCount,
-          member,
-          pullRequestCount,
-          score: getScore({ commentCount, pullRequestCount }),
-        }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, topLength);
+          pullRequests: pullRequests.filter(
+            (pr) => pr.mergedAt !== null && pr.mergedAt > aWeekAgo && !isAssistantBot(pr.author),
+          ),
+          repo,
+        };
+      }),
+    );
 
-      const topRepositories = repoWithDetails
-        .map((r) => ({
-          ...r,
-          score: getScore({
-            commentCount: r.comments.length,
-            pullRequestCount: r.pullRequests.length,
-          }),
-        }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, topLength);
+    const byUser = new Map<string, { pullRequestCount: number; commentCount: number }>();
+    for (const detail of details) {
+      for (const pr of detail.pullRequests) {
+        const assignee = isAssistantBot(pr.assignee) ? null : pr.assignee;
+        const githubUsername = (assignee ?? pr.author)?.login;
+        if (!githubUsername) continue;
+        const current = byUser.get(githubUsername) ?? {
+          commentCount: 0,
+          pullRequestCount: 0,
+        };
+        current.pullRequestCount++;
+        byUser.set(githubUsername, current);
+      }
+      for (const comment of detail.comments) {
+        const current = byUser.get(comment.author.login) ?? {
+          commentCount: 0,
+          pullRequestCount: 0,
+        };
+        current.commentCount++;
+        byUser.set(comment.author.login, current);
+      }
+    }
+    const topUsers = [...byUser.entries()]
+      .map(([githubUsername, counts]) => ({
+        githubUsername,
+        member: members.find((member) => member.githubUsername === githubUsername),
+        ...counts,
+        score: getScore(counts),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    const topRepositories = details
+      .map(({ repo, pullRequests, comments }) => ({
+        commentCount: comments.length,
+        name: repo.name,
+        pullRequestCount: pullRequests.length,
+        score: getScore({ commentCount: comments.length, pullRequestCount: pullRequests.length }),
+        webUrl: repo.webUrl,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
 
-      const topWaffles = logs.logs
-        .reduce((acc: { slackId: SlackID; gives: number; takes: number }[], cur) => {
-          const init = (slackId: SlackID) => ({ gives: 0, slackId, takes: 0 });
-          const giveData = acc.find((a) => a.slackId === cur.from) ?? init(cur.from);
-          const takeData = acc.find((a) => a.slackId === cur.to) ?? init(cur.to);
+    const byWaffleUser = new Map<string, { gives: number; takes: number }>();
+    for (const log of logs) {
+      const giver = byWaffleUser.get(log.from) ?? { gives: 0, takes: 0 };
+      giver.gives += log.count;
+      byWaffleUser.set(log.from, giver);
+      const receiver = byWaffleUser.get(log.to) ?? { gives: 0, takes: 0 };
+      receiver.takes += log.count;
+      byWaffleUser.set(log.to, receiver);
+    }
+    const topWaffles = [...byWaffleUser.entries()]
+      .map(([userId, counts]) => ({
+        member:
+          platform === 'slack'
+            ? members.find((member) => member.slackUserId === userId)
+            : undefined,
+        userId,
+        ...counts,
+      }))
+      .sort((a, b) => b.gives + b.takes - (a.gives + a.takes))
+      .slice(0, 3);
 
-          return [
-            ...acc.filter((a) => a.slackId !== cur.from && a.slackId !== cur.to),
-            { ...giveData, gives: giveData.gives + cur.count },
-            { ...takeData, takes: takeData.takes + cur.count },
-          ];
-        }, [])
-        .toSorted((a, b) => b.gives + b.takes - (a.gives + a.takes))
-        .slice(0, topLength);
-
-      const formatBold = (text: string) => `*${text}*`;
-      const formatLink = (text: string, { url }: { url: string }) => `<${url}|${text}>`;
-      const formatMemberMention = (member: Member) => `<@${member.slackUserId}>`;
-
-      const rankEmojis = [
-        Emoji.first_place_medal,
-        Emoji.second_place_medal,
-        Emoji.third_place_medal,
-      ];
-
-      await messageRepository.sendMessage({
-        blocks: [
-          {
-            text: {
-              emoji: true,
-              text: `${Emoji.tada} 지난 주 통계 ${Emoji['blob-clap']}`,
-              type: 'plain_text',
-            },
-            type: 'header',
-          },
-          { type: 'divider' },
-          { text: { text: `*Contributors* ${Emoji.blobgamer}`, type: 'mrkdwn' }, type: 'section' },
-          {
-            fields: guard(
-              topUsers.flatMap(({ member, score, pullRequestCount, commentCount }, i) => {
-                const foundMember = members.find((m) => m.githubUsername === member);
-                const rankEmoji = rankEmojis[i];
-                if (rankEmoji === undefined) throw new Error('Rank emoji is not defined');
-
-                return [
-                  {
-                    text: `${rankEmoji} ${foundMember !== undefined ? formatMemberMention(foundMember) : `@${member}`}`,
-                    type: 'mrkdwn',
-                  },
-                  {
-                    text: `*${score}p* (${pullRequestCount} PR, ${commentCount} comments)`,
-                    type: 'mrkdwn',
-                  },
-                ];
-              }),
-            ),
-            type: 'section',
-          },
-          { type: 'divider' },
-          { text: { text: `*Top Repositories* ${Emoji.github}`, type: 'mrkdwn' }, type: 'section' },
-          {
-            fields: guard(
-              topRepositories.flatMap(
-                ({ repository: { webUrl, name }, score, comments, pullRequests }, i) => {
-                  const rankEmoji = rankEmojis[i];
-                  if (rankEmoji === undefined) throw new Error('Rank emoji is not defined');
-
-                  return [
-                    {
-                      text: `${rankEmoji} ${formatLink(formatBold(name), { url: webUrl })}`,
-                      type: 'mrkdwn',
-                    },
-                    {
-                      text: `*${score}p* (${pullRequests.length} PR, ${comments.length} comments)`,
-                      type: 'mrkdwn',
-                    },
-                  ];
-                },
-              ),
-            ),
-            type: 'section',
-          },
-          { type: 'divider' },
-          {
-            text: { text: `*Top Waffles* ${Emoji.waffle} `, type: 'mrkdwn' as const },
-            type: 'section',
-          },
-          {
-            fields: guard(
-              topWaffles.flatMap(({ slackId, gives, takes }, i) => {
-                const foundMember = members.find((m) => m.slackUserId === slackId);
-                const rankEmoji = rankEmojis[i];
-                if (rankEmoji === undefined) throw new Error('Rank emoji is not defined');
-
-                return [
-                  {
-                    text: `${rankEmoji} ${foundMember !== undefined ? formatMemberMention(foundMember) : `@${slackId}`}`,
-                    type: 'mrkdwn',
-                  },
-                  {
-                    text: `*${gives} given, ${takes} received*`,
-                    type: 'mrkdwn',
-                  },
-                ];
-              }),
-            ),
-            type: 'section',
-          },
-        ],
-        text: `${Emoji.tada} 지난 주 통계 ${Emoji['blob-clap']}`,
-      });
-    },
-  };
-};
-
-const guard = <T>(array: T[]) =>
-  array.length === 0 ? [{ text: '-', type: 'mrkdwn' as const }] : array;
+    await presenter.send({ topRepositories, topUsers, topWaffles });
+  },
+});

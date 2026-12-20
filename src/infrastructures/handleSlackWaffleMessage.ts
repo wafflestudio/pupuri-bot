@@ -1,6 +1,6 @@
 import type { AnyBlock, MessageEvent } from '@slack/web-api';
 import type { SlackID } from '../entities/Slack';
-import type { Log } from '../entities/Waffle';
+import { getRemainingDailyWaffles, type Log } from '../entities/Waffle';
 import { getTodayStartAsKST } from '../utils/getTodayStartAsKST';
 
 type HeywaffleUsecase = {
@@ -35,16 +35,13 @@ export const getHeywaffleUsecase = ({
 
       if (targetUsers.length === 0) return;
 
-      const todayGivenCount = (
+      const todayLogs = (
         await waffleRepository.listLogs({
           from: getTodayStartAsKST(new Date()),
           to: new Date(),
         })
-      ).logs
-        .filter((l) => l.from === user)
-        .reduce((a, c) => a + c.count, 0);
-      const dayMax = 5;
-      const left = dayMax - todayGivenCount;
+      ).logs;
+      const left = getRemainingDailyWaffles(todayLogs, user);
 
       const count = event.text?.match(/:waffle:/g)?.length ?? 0;
 
