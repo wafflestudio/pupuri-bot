@@ -30,3 +30,13 @@ jobs:
 
       - name: Build server and weekly dashboard
         run: bun run build
+
+      - name: Smoke test weekly dashboard bundle
+        shell: bash
+        run: |
+          status=0
+          output=$(env -u GHP_ACCESS_TOKEN WEEKLY_PROVIDER=discord bun dist/weekly-dashboard.js 2>&1) || status=$?
+          if [ "$status" -ne 1 ] || [[ "$output" != *"Missing GitHub Access Token"* ]]; then
+            printf '%s\n' "$output" >&2
+            exit 1
+          fi

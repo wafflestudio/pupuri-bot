@@ -1,12 +1,22 @@
-import { Octokit } from 'octokit';
+import { retry } from '@octokit/plugin-retry';
+import { throttling } from '@octokit/plugin-throttling';
+import { Octokit } from '@octokit/rest';
 import type { getWeeklyWaffleStudioDashboardUsecase } from '../usecases/WeeklyWaffleStudioDashboardUsecase';
+
+const GithubRestClient = Octokit.plugin(retry, throttling);
 
 export const implementGithubOctokitRepository = ({
   githubAuthToken,
 }: {
   githubAuthToken: string;
 }): Parameters<typeof getWeeklyWaffleStudioDashboardUsecase>[0]['githubApiRepository'] => {
-  const octokit = new Octokit({ auth: githubAuthToken });
+  const octokit = new GithubRestClient({
+    auth: githubAuthToken,
+    throttle: {
+      onRateLimit: (_retryAfter, options) => options.request.retryCount === 0,
+      onSecondaryRateLimit: (_retryAfter, options) => options.request.retryCount === 0,
+    },
+  });
 
   return {
     listOrganizationRepositories: ({ organization, options }) =>
