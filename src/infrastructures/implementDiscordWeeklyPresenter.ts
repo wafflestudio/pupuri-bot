@@ -22,7 +22,7 @@ export const formatDiscordWeeklySummary = (summary: WeeklySummary): string => {
     summary.topWaffles
       .map(
         ({ userId, gives, takes }, index) =>
-          `${rank[index]} <@${userId}> · **${gives}개 줌, ${takes}개 받음**`,
+          `${rank[index]} <@${userId}> · **${gives} given, ${takes} received**`,
       )
       .join('\n') || '-';
   return `🎉 **지난 주 통계**\n\n**Contributors**\n${users}\n\n**Top Repositories**\n${repositories}\n\n**Top Waffles 🧇**\n${waffles}`;

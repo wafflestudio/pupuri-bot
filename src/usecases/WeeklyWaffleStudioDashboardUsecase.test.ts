@@ -50,8 +50,8 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
   if (!summary) throw new Error('Missing weekly summary');
   const message = formatDiscordWeeklySummary(summary);
   expect(message).toContain('@github-contributor');
-  expect(message).toContain('<@123>');
-  expect(message).toContain('<@456>');
+  expect(message).toContain('<@123> · **2 given, 0 received**');
+  expect(message).toContain('<@456> · **0 given, 2 received**');
 });
 
 test('excludes assistant-authored PRs and review comments before computing both rankings', async () => {
