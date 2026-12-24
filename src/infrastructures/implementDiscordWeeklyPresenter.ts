@@ -6,10 +6,10 @@ const rank = ['🥇', '🥈', '🥉'];
 export const formatDiscordWeeklySummary = (summary: WeeklySummary): string => {
   const users =
     summary.topUsers
-      .map(
-        ({ githubUsername, score, pullRequestCount, commentCount }, index) =>
-          `${rank[index]} @${githubUsername} · **${score}p** (${pullRequestCount} PR, ${commentCount} comments)`,
-      )
+      .map(({ discordUserId, githubUsername, score, pullRequestCount, commentCount }, index) => {
+        const author = discordUserId ? `<@${discordUserId}>` : `@${githubUsername}`;
+        return `${rank[index]} ${author} · **${score}p** (${pullRequestCount} PR, ${commentCount} comments)`;
+      })
       .join('\n') || '-';
   const repositories =
     summary.topRepositories
