@@ -3,7 +3,7 @@ import { formatDiscordWeeklySummary } from '../infrastructures/implementDiscordW
 import type { WeeklySummary } from '../ports/WeeklyPresenter';
 import { getWeeklyWaffleStudioDashboardUsecase } from './WeeklyWaffleStudioDashboardUsecase';
 
-test('Discord weekly report uses GitHub names and Discord IDs without looking up WADOT members', async () => {
+test('Discord weekly report mentions mapped contributors and keeps unmatched GitHub names', async () => {
   const listLogs = mock(async (_: { from: Date; to: Date; platform: 'slack' | 'discord' }) => ({
     logs: [
       {
@@ -19,14 +19,23 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
   const getAllMembers = mock(async () => {
     throw new Error('WADOT is unavailable');
   });
+  const getDiscordIdsByGitHubUsername = mock(
+    async () => new Map([['mapped-contributor', '123456789012345678']]),
+  );
   const send = mock(async (_: WeeklySummary) => {});
   const usecase = getWeeklyWaffleStudioDashboardUsecase({
+    discordMemberRepository: { getDiscordIdsByGitHubUsername },
     githubApiRepository: {
       listOrganizationRepositories: async () => [
         { name: 'pupuri-bot', webUrl: 'https://github.com/wafflestudio/pupuri-bot' },
       ],
       listRepositoryComments: async () => [],
       listRepositoryPullRequests: async () => [
+        {
+          assignee: null,
+          author: { login: 'Mapped-Contributor', type: 'User' },
+          mergedAt: new Date(),
+        },
         {
           assignee: null,
           author: { login: 'github-contributor', type: 'User' },
@@ -41,6 +50,7 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
   });
   await usecase.sendWeeklyDashboard('wafflestudio');
   expect(getAllMembers).not.toHaveBeenCalled();
+  expect(getDiscordIdsByGitHubUsername).toHaveBeenCalledTimes(1);
   expect(listLogs.mock.calls[0]?.[0]).toMatchObject({ platform: 'discord' });
   const summary = send.mock.calls[0]?.[0];
   expect(summary?.topWaffles).toEqual([
@@ -49,6 +59,8 @@ test('Discord weekly report uses GitHub names and Discord IDs without looking up
   ]);
   if (!summary) throw new Error('Missing weekly summary');
   const message = formatDiscordWeeklySummary(summary);
+  expect(message).toContain('<@123456789012345678>');
+  expect(message).not.toContain('@Mapped-Contributor');
   expect(message).toContain('@github-contributor');
   expect(message).toContain('<@123> · **2 given, 0 received**');
   expect(message).toContain('<@456> · **0 given, 2 received**');

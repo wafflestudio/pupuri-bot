@@ -29,12 +29,16 @@ const isAssistantBot = (actor: GitHubActor | null): boolean => {
 };
 
 export const getWeeklyWaffleStudioDashboardUsecase = ({
+  discordMemberRepository,
   githubApiRepository,
   memberRepository,
   waffleRepository,
   presenter,
   platform = 'slack',
 }: {
+  discordMemberRepository?: {
+    getDiscordIdsByGitHubUsername: () => Promise<ReadonlyMap<string, string>>;
+  };
   memberRepository: { getAllMembers: () => Promise<{ members: Member[] }> };
   githubApiRepository: {
     listOrganizationRepositories: (args: {
@@ -72,8 +76,9 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
   sendWeeklyDashboard: async (organization: string): Promise<void> => {
     const now = new Date();
     const aWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const [{ members }, repos, { logs }] = await Promise.all([
+    const [{ members }, discordIds, repos, { logs }] = await Promise.all([
       platform === 'slack' ? memberRepository.getAllMembers() : { members: [] },
+      platform === 'discord' ? discordMemberRepository?.getDiscordIdsByGitHubUsername() : undefined,
       githubApiRepository.listOrganizationRepositories({
         options: { perPage: 30, sort: 'pushed' },
         organization,
@@ -131,6 +136,7 @@ export const getWeeklyWaffleStudioDashboardUsecase = ({
     }
     const topUsers = [...byUser.entries()]
       .map(([githubUsername, counts]) => ({
+        discordUserId: discordIds?.get(githubUsername.toLowerCase()),
         githubUsername,
         member: members.find((member) => member.githubUsername === githubUsername),
         ...counts,

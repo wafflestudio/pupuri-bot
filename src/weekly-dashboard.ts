@@ -6,6 +6,7 @@ import { implementGithubOctokitRepository } from './infrastructures/implementGit
 import { implementMemberWaffleDotComRepository } from './infrastructures/implementMemberWaffleDotComRepository';
 import { implementMongoAtlasWaffleRepository } from './infrastructures/implementMongoAtlasWaffleRepository';
 import { implementSlackWeeklyPresenter } from './infrastructures/implementSlackWeeklyPresenter';
+import { implementWacruitDiscordMemberRepository } from './infrastructures/implementWacruitDiscordMemberRepository';
 import type { WeeklyPresenter } from './ports/WeeklyPresenter';
 import { getWeeklyWaffleStudioDashboardUsecase } from './usecases/WeeklyWaffleStudioDashboardUsecase';
 import { logError } from './utils/logError';
@@ -17,6 +18,7 @@ const githubOrganization = process.env.GITHUB_ORGANIZATION;
 const provider = process.env.WEEKLY_PROVIDER ?? 'slack';
 const discordBotToken = process.env.DISCORD_BOT_TOKEN;
 const discordWeeklyChannelId = process.env.DISCORD_WEEKLY_CHANNEL_ID;
+const wacruitBotToken = process.env.WACRUIT_BOT_TOKEN;
 
 if (provider !== 'slack' && provider !== 'discord') throw new Error('Invalid weekly provider');
 if (!githubAccessToken) throw new Error('Missing GitHub Access Token');
@@ -51,6 +53,10 @@ if (provider === 'discord') {
  */
 
 const usecase = getWeeklyWaffleStudioDashboardUsecase({
+  discordMemberRepository:
+    provider === 'discord' && wacruitBotToken
+      ? implementWacruitDiscordMemberRepository({ botToken: wacruitBotToken })
+      : undefined,
   githubApiRepository: implementGithubOctokitRepository({
     githubAuthToken: githubAccessToken,
   }),

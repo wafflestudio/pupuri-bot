@@ -2,6 +2,7 @@ import type { Member } from '../entities/Member';
 
 export type WeeklySummary = {
   topUsers: {
+    discordUserId?: string;
     githubUsername: string;
     member?: Member;
     score: number;
